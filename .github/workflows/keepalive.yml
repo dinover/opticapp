@@ -1,0 +1,46 @@
+name: Keepalive
+
+# El plan gratuito de Supabase pausa el proyecto después de una semana sin
+# actividad, y con la base pausada todo el backend devuelve 500. Este workflow
+# le pega a /health cada dos días para que nunca llegue a la semana.
+#
+# /health no consulta la base por sí mismo, pero la función de Vercel
+# (api/index.ts) corre initializeDatabase() en cada arranque en frío antes de
+# atender cualquier request, y con dos días de por medio el arranque siempre
+# es en frío. Así que cada corrida genera actividad real en Supabase, y si la
+# base está caída el endpoint devuelve 500 y el workflow falla (GitHub avisa
+# por email).
+#
+# Ojo: GitHub desactiva los workflows programados de repos públicos después de
+# 60 días sin commits. Si eso pasa, se reactiva desde Actions → Keepalive.
+
+on:
+  schedule:
+    # Cada dos días a las 13:17 UTC (minuto no redondo para evitar la cola de
+    # las :00). Con "*/2" el salto entre fin y principio de mes es de como
+    # mucho 3 días, bien por debajo de la semana.
+    - cron: '17 13 */2 * *'
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL base de la app (sin barra final)'
+        required: false
+        default: ''
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Ping /health
+        env:
+          BASE_URL: ${{ github.event.inputs.url != '' && github.event.inputs.url || 'https://opticapp-frontend.vercel.app' }}
+        run: |
+          # Reintentos: el arranque en frío de la función más la conexión a
+          # Supabase pueden tardar unos segundos la primera vez.
+          curl --fail --silent --show-error \
+            --retry 3 --retry-delay 10 --retry-all-errors \
+            --max-time 60 \
+            "$BASE_URL/health"
+          echo
