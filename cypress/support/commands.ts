@@ -40,14 +40,87 @@ declare global {
   }
 }
 
+/**
+ * Header del "Protection Bypass for Automation" de Vercel, si está configurado
+ * (ver `vercelBypass` en cypress.config.ts). Los requests del navegador lo
+ * reciben vía el cy.intercept global de support/e2e.ts; los cy.request no
+ * pasan por ahí, así que cada uno lo agrega con esto.
+ */
+export function bypassHeaders(): Record<string, string> {
+  const secret = Cypress.env('vercelBypass');
+  return secret ? { 'x-vercel-protection-bypass': secret } : {};
+}
+
+/** Traduce una respuesta fallida de /api/auth/login en la causa probable, para
+ * que el fallo en CI diga qué arreglar en vez de un "status 401" pelado. */
+function explainLoginFailure(username: string, resp: Cypress.Response<any>): string {
+  const body = resp.body;
+  const apiError = body && typeof body === 'object' ? body.error : undefined;
+  const isHtml = typeof body === 'string' && /<html/i.test(body);
+
+  if (resp.status === 401 && isHtml) {
+    return (
+      `Login de "${username}" bloqueado por la Deployment Protection de Vercel (401 con página HTML). ` +
+      'Configurá el secret VERCEL_AUTOMATION_BYPASS_SECRET (Vercel → Settings → Deployment Protection → ' +
+      'Protection Bypass for Automation) o corré contra un dominio sin protección.'
+    );
+  }
+  if (resp.status === 401) {
+    return (
+      `Login de "${username}" rechazado: ${apiError ?? 'credenciales inválidas'}. ` +
+      'Revisá los secrets CYPRESS_*_USERNAME / CYPRESS_*_PASSWORD y que la cuenta exista en la base de esta URL.'
+    );
+  }
+  if (resp.status === 403) {
+    return (
+      `Login de "${username}" bloqueado (403): ${apiError ?? 'sin detalle'}. ` +
+      'Si es la licencia de la cuenta QA, renovala desde /admin (ver cypress/README.md).'
+    );
+  }
+  if (resp.status === 429) {
+    return (
+      `Login de "${username}" frenado por el rate limit de /api/auth (429). ` +
+      'Esperá 15 minutos y volvé a correr; no es un bug de la app.'
+    );
+  }
+  if (resp.status >= 500) {
+    return (
+      `Login de "${username}" falló con ${resp.status}: ${apiError ?? 'sin detalle'}. ` +
+      'El backend no está pudiendo atender: lo más común es la base de datos caída ' +
+      '(proyecto de Supabase pausado) o DATABASE_URL / JWT_SECRET mal configurados en Vercel.'
+    );
+  }
+  return `Login de "${username}" falló con ${resp.status}: ${apiError ?? JSON.stringify(body).slice(0, 200)}`;
+}
+
 Cypress.Commands.add('apiLogin', (username: string, password: string) => {
-  return cy
-    .request({
-      method: 'POST',
-      url: '/api/auth/login',
-      body: { username, password },
-    })
-    .then((resp) => resp.body as AuthPayload);
+  expect(username, 'username para el login (¿falta el secret CYPRESS_*_USERNAME?)').to.be.a('string').and.not.be.empty;
+  expect(password, 'password para el login (¿falta el secret CYPRESS_*_PASSWORD?)').to.be.a('string').and.not.be.empty;
+
+  // Ver la caché en cypress.config.ts: una sola llamada real a /login por
+  // cuenta y por corrida, para no chocar con el rate limit.
+  const key = `${username}\u0000${password}`;
+  return cy.task('authCache:get', key, { log: false }).then((cached): Cypress.Chainable<AuthPayload> => {
+    if (cached) return cy.wrap(cached as AuthPayload, { log: false });
+
+    return cy
+      .request({
+        method: 'POST',
+        url: '/api/auth/login',
+        body: { username, password },
+        headers: bypassHeaders(),
+        failOnStatusCode: false,
+        // El body lleva la contraseña: que no quede en el log ni en capturas.
+        log: false,
+      })
+      .then((resp) => {
+        if (resp.status !== 200) {
+          throw new Error(explainLoginFailure(username, resp));
+        }
+        const auth = resp.body as AuthPayload;
+        return cy.task('authCache:set', { key, value: auth }, { log: false }).then(() => auth);
+      });
+  });
 });
 
 Cypress.Commands.add('visitAsUser', (path: string, auth: AuthPayload) => {
@@ -60,12 +133,7 @@ Cypress.Commands.add('visitAsUser', (path: string, auth: AuthPayload) => {
 });
 
 Cypress.Commands.add('loginAsQA', (path: string = '/dashboard') => {
-  const username = Cypress.env('qaUsername');
-  const password = Cypress.env('qaPassword');
-  expect(username, 'CYPRESS_QA_USERNAME configurado').to.be.a('string').and.not.be.empty;
-  expect(password, 'CYPRESS_QA_PASSWORD configurado').to.be.a('string').and.not.be.empty;
-
-  return cy.apiLogin(username, password).then((auth) => {
+  return cy.apiLogin(Cypress.env('qaUsername'), Cypress.env('qaPassword')).then((auth) => {
     return cy.visitAsUser(path, auth).then(() => auth);
   });
 });
@@ -85,7 +153,7 @@ Cypress.Commands.add(
       url: `/api${path}`,
       body,
       failOnStatusCode: false,
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      headers: { ...bypassHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
   }
 );

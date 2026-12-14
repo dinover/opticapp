@@ -81,3 +81,110 @@ jobs:
       # mezclado con la salida del bundler.
       - name: Build
         run: npm run build
+
+  # Corre las suites de Cypress contra la app levantada acá mismo (Postgres
+  # propio, base vacía), en cada push. A diferencia de Sanity (contra el deploy
+  # de Vercel) y Regression (a mano, contra producción), no depende de Vercel,
+  # de Supabase ni de ningún secret: si falla, es la app o el test.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # Un job por suite, cada uno con su propio backend: /api/auth/login y
+        # /api/auth/request-user comparten un rate limit de 20 pedidos cada 15
+        # minutos por IP, y las dos suites juntas contra el mismo backend lo
+        # superan (Regression sola ya usa ~17).
+        suite: [sanity, regression]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: opticapp
+          POSTGRES_PASSWORD: opticapp
+          POSTGRES_DB: opticapp_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://opticapp:opticapp@localhost:5432/opticapp_e2e
+      JWT_SECRET: secreto-solo-para-ci-e2e-0123456789abcdef
+      ADMIN_PASSWORD: admin-ci-e2e-123
+      APP_URL: http://localhost:3001
+      PORT: 3001
+      NODE_ENV: production
+      # Cuentas que usan los tests (Cypress mapea CYPRESS_* a Cypress.env()).
+      # Son de esta base descartable, no las de producción.
+      CYPRESS_BASE_URL: http://localhost:3001
+      CYPRESS_QA_USERNAME: qa_ci
+      CYPRESS_QA_PASSWORD: qa-ci-e2e-123
+      CYPRESS_ADMIN_USERNAME: admin
+      CYPRESS_ADMIN_PASSWORD: admin-ci-e2e-123
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      # --include=dev porque NODE_ENV=production (lo necesita el backend) hace
+      # que npm ci saltee las devDependencies: tsc, vite, tsx y Cypress.
+      - name: Install dependencies
+        run: |
+          npm ci --include=dev
+          npm ci --include=dev --prefix frontend
+
+      # El backend sirve el frontend compilado desde el mismo origen, igual
+      # que en producción (front + /api en el mismo dominio).
+      - name: Build frontend
+        run: npm run build --prefix frontend
+
+      - name: Start backend
+        run: |
+          nohup npx tsx src/index.ts > backend.log 2>&1 &
+          timeout 60 bash -c 'until curl -sf http://localhost:3001/health; do sleep 1; done'
+
+      - name: Create QA account
+        run: node cypress/scripts/create-qa-account.mjs
+        env:
+          QA_USERNAME: ${{ env.CYPRESS_QA_USERNAME }}
+          QA_PASSWORD: ${{ env.CYPRESS_QA_PASSWORD }}
+          ADMIN_USERNAME: ${{ env.CYPRESS_ADMIN_USERNAME }}
+          ADMIN_PASSWORD: ${{ env.CYPRESS_ADMIN_PASSWORD }}
+
+      # Crear la cuenta gasta 2 pedidos del rate limit de /api/auth, que vive
+      # en memoria: reiniciar el backend lo deja en cero para la suite.
+      - name: Restart backend
+        run: |
+          pkill -f "tsx src/index.ts" || true
+          sleep 1
+          nohup npx tsx src/index.ts >> backend.log 2>&1 &
+          timeout 60 bash -c 'until curl -sf http://localhost:3001/health; do sleep 1; done'
+
+      - name: Run Cypress ${{ matrix.suite }} suite
+        run: npx cypress run --spec "cypress/e2e/${{ matrix.suite }}/**/*.cy.ts"
+
+      - name: Subir capturas y log del backend
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.suite }}-debug
+          path: |
+            cypress/screenshots
+            backend.log
+          retention-days: 7

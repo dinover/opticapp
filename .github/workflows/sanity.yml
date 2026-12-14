@@ -34,6 +34,11 @@ jobs:
           # crea y por qué su licencia necesita renovarse a mano cada tanto.
           CYPRESS_QA_USERNAME: ${{ secrets.CYPRESS_QA_USERNAME }}
           CYPRESS_QA_PASSWORD: ${{ secrets.CYPRESS_QA_PASSWORD }}
+          # Las URLs de cada deploy de Vercel están protegidas (Deployment
+          # Protection): sin este secreto todo devuelve 401 con la pantalla de
+          # login de Vercel. Se saca de Vercel → Settings → Deployment
+          # Protection → Protection Bypass for Automation.
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
 
       - name: Subir capturas de fallos
         if: failure()

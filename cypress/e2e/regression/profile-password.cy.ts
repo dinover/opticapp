@@ -55,7 +55,9 @@ describe('Regression · Cambio de contraseña propia', () => {
     cy.contains('La contraseña nueva y su confirmación no coinciden').should('be.visible');
   });
 
-  it('cambia la contraseña con datos válidos, y la vieja deja de servir', () => {
+  // Sin reintento: si el primer intento llegó a cambiar la contraseña, el
+  // segundo fallaría con "contraseña actual incorrecta" y taparía el error real.
+  it('cambia la contraseña con datos válidos, y la vieja deja de servir', { retries: 0 }, () => {
     cy.visitAsUser('/profile', memberAuth);
     cy.get('#current_password').type(originalPassword);
     cy.get('#new_password').type(newPassword);
