@@ -59,7 +59,22 @@ describe('Regression · Ventas (alta con ficha óptica, stock y eliminación)', 
     });
 
     cy.contains('Venta registrada').should('be.visible');
-    cy.contains(clientName).should('be.visible');
+    cy.get(`button[aria-label="Eliminar la venta de ${clientName}"]`).should('exist');
+
+    // La ficha óptica cargada en el form quedó guardada en la venta, con el
+    // total y la línea de producto correctos.
+    cy.apiRequest('GET', `/sales?search=${encodeURIComponent(clientName)}`, undefined, auth.token).then((resp) => {
+      const sale = resp.body.data.find((s: any) => s.client_name === clientName);
+      expect(sale, 'venta presente en la API').to.exist;
+      cy.apiRequest('GET', `/sales/${sale.id}`, undefined, auth.token).then((detail) => {
+        expect(Number(detail.body.od_esf), 'ojo derecho esf').to.eq(-1.5);
+        expect(Number(detail.body.oi_esf), 'ojo izquierdo esf').to.eq(-1.25);
+        expect(Number(detail.body.total_price), 'total (3 × 1000)').to.eq(3000);
+        expect(detail.body.products, 'líneas de la venta').to.have.length(1);
+        expect(detail.body.products[0].product_id).to.eq(productId);
+        expect(Number(detail.body.products[0].quantity)).to.eq(3);
+      });
+    });
 
     cy.apiRequest('GET', `/products/${productId}`, undefined, auth.token).then((resp) => {
       expect(Number(resp.body.quantity)).to.eq(initialStock - 3);

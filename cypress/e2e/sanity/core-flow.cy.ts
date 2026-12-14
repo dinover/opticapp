@@ -51,6 +51,7 @@ describe('Sanity · Alta de cliente, producto y venta', () => {
     cy.apiRequest('GET', `/clients?search=${encodeURIComponent(clientName)}`, undefined, auth.token).then((resp) => {
       const created = resp.body.data.find((c: any) => c.name === clientName);
       expect(created, 'cliente recién creado presente en la API').to.exist;
+      expect(created.email, 'email guardado').to.eq('sanity.cliente@opticapp.test');
       clientId = created.id;
     });
   });
@@ -67,6 +68,8 @@ describe('Sanity · Alta de cliente, producto y venta', () => {
     cy.apiRequest('GET', `/products?search=${encodeURIComponent(productName)}`, undefined, auth.token).then((resp) => {
       const created = resp.body.data.find((p: any) => p.name === productName);
       expect(created, 'producto recién creado presente en la API').to.exist;
+      expect(Number(created.price), 'precio guardado').to.eq(1500);
+      expect(Number(created.quantity), 'stock inicial guardado').to.eq(10);
       productId = created.id;
     });
   });
@@ -86,11 +89,29 @@ describe('Sanity · Alta de cliente, producto y venta', () => {
       cy.contains('button', 'Crear venta').click();
     });
 
-    cy.contains('td, span, div', clientName).should('be.visible');
+    // El modal se cierra y la venta aparece en el listado (fuera del modal:
+    // antes de cerrarse, el propio formulario ya mostraba el nombre).
+    cy.contains('Venta registrada').should('be.visible');
+    cy.get('.modal-box').should('not.exist');
+    cy.get(`button[aria-label="Eliminar la venta de ${clientName}"]`).should('exist');
 
+    // Lo que quedó guardado: una venta de este cliente, con este producto,
+    // 1 unidad a 1500, y el stock descontado (10 → 9).
     cy.apiRequest('GET', `/sales?search=${encodeURIComponent(clientName)}`, undefined, auth.token).then((resp) => {
       const created = resp.body.data.find((s: any) => s.client_name === clientName);
       expect(created, 'venta recién creada presente en la API').to.exist;
+      expect(Number(created.total_price), 'total de la venta').to.eq(1500);
+
+      cy.apiRequest('GET', `/sales/${created.id}`, undefined, auth.token).then((detail) => {
+        expect(detail.body.products, 'líneas de la venta').to.have.length(1);
+        const [line] = detail.body.products;
+        expect(line.product_id).to.eq(productId);
+        expect(Number(line.quantity)).to.eq(1);
+        expect(Number(line.unit_price)).to.eq(1500);
+      });
+    });
+    cy.apiRequest('GET', `/products/${productId}`, undefined, auth.token).then((resp) => {
+      expect(Number(resp.body.quantity), 'stock después de vender 1').to.eq(9);
     });
   });
 });

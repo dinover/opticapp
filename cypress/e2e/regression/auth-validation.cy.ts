@@ -5,6 +5,8 @@ describe('Regression · Validaciones de autenticación', () => {
     cy.visit('/login');
     cy.get('button[type="submit"]').click();
     cy.get('input[type="text"]:invalid').should('exist');
+    cy.get('input[type="password"]:invalid').should('exist');
+    cy.location('pathname').should('eq', '/login');
   });
 
   it('login con usuario inexistente muestra "Credenciales inválidas"', () => {

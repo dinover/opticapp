@@ -27,16 +27,27 @@ describe('Regression · Proveedores (CRUD)', () => {
     cy.get('#supplier-contact').type('Contacto de prueba');
     cy.get('#supplier-phone').type('+598 99 222 333');
     cy.get('.modal-box').contains('button', 'Crear proveedor').click();
+    cy.contains('Proveedor creado').should('be.visible');
     cy.contains(name).should('be.visible');
 
     cy.get(`button[aria-label="Editar ${name}"]`).click();
     cy.get('#supplier-name').should('have.value', name).clear().type(renamed);
     cy.get('.modal-box').contains('button', 'Guardar cambios').click();
+    cy.contains('Proveedor actualizado').should('be.visible');
     cy.contains(renamed).should('be.visible');
+    cy.apiRequest('GET', '/suppliers', undefined, auth.token).then((resp) => {
+      const saved = resp.body.find((s: any) => s.name === renamed);
+      expect(saved, 'proveedor editado guardado con el nombre nuevo').to.exist;
+      expect(saved.contact_name, 'contacto guardado al crear').to.eq('Contacto de prueba');
+    });
 
     cy.get(`button[aria-label="Eliminar ${renamed}"]`).click();
     cy.confirmDialog('Eliminar');
+    cy.contains('Proveedor eliminado').should('be.visible');
     cy.contains(renamed).should('not.exist');
+    cy.apiRequest('GET', '/suppliers', undefined, auth.token).then((resp) => {
+      expect(resp.body.filter((s: any) => s.name === renamed), 'proveedor borrado en la API').to.be.empty;
+    });
   });
 
   after(() => {
