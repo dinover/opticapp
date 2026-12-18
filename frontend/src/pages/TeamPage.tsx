@@ -157,7 +157,9 @@ const TeamPage: React.FC = () => {
           loading={loading}
           skeletonRows={4}
           actionsLabel={t('Acciones', 'Actions')}
-          actions={u => (
+          // El backend no deja que el dueño se desactive a sí mismo: en su propia
+          // fila el botón solo podía terminar en error, así que no se muestra.
+          actions={u => u.id === user?.id ? null : (
             <button
               type="button"
               className="btn-icon sm is-danger"

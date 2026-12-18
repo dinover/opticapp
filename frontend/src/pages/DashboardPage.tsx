@@ -207,7 +207,12 @@ const DashboardPage: React.FC = () => {
   ];
 
   const isNewOptics = stats.totalProducts === 0 && stats.totalClients === 0 && stats.totalSales === 0;
-  const pendingSteps = steps.filter(s => s.done !== true);
+  // Con productos, clientes y ventas cargados la óptica ya está en marcha: loadData
+  // no pide los proveedores y ese paso queda sin dato (null). Sin esto contaba como
+  // pendiente y toda óptica en uso veía para siempre "Te falta 1 paso: Cargá tus
+  // proveedores", aunque los tuviera cargados.
+  const inOperation = stats.totalProducts > 0 && stats.totalClients > 0 && stats.totalSales > 0;
+  const pendingSteps = steps.filter(s => s.done === false || (s.done === null && !inOperation));
   const completedCount = steps.filter(s => s.done === true).length;
   // El primer paso pendiente es el que destacamos; los que no tienen dato (proveedores)
   // no bloquean: si no sabemos, igual lo proponemos primero por ser el orden natural.
